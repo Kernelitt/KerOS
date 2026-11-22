@@ -70,5 +70,21 @@ dap:
     dq 1                        ; стартовый LBA
 end if
 
-rb 510-($-start)
+if defined CD_BOOT
+    rb 510-($-start)
+else
+    rb 446-($-start)
+
+    ; один активный раздел, покрывающий образ.
+    ; KerOS его пока не использует, но некоторым BIOS это нужно для USB-HDD boot.
+    db 0x80             ; active
+    db 0x00, 0x02, 0x00 ; CHS start: head 0, sector 2, cyl 0
+    db 0x83             ; type: Linux
+    db 0xFE, 0xFF, 0xFF ; CHS end: max
+    dd 1                ; LBA start
+    dd DISK_SECTORS-1   ; sectors
+
+    rb 48               ; остальные 3 partition entries
+end if
+
 dw 0xAA55

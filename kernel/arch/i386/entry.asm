@@ -44,8 +44,13 @@ _start:
 
     mov eax, boot_pt - KERNEL_VBASE
     or  eax, 3
-    mov [boot_pd - KERNEL_VBASE],          eax   ; PDE[0]   — identity
-    mov [boot_pd - KERNEL_VBASE + 768*4],  eax   ; PDE[768] — 0xC0000000
+    mov [boot_pd - KERNEL_VBASE],          eax   ; PDE[0]
+    mov [boot_pd - KERNEL_VBASE + 768*4],  eax   ; PDE[768] = 0xC0000000
+
+    ; temporary ACPI mapping window: 0xC0800000 .. 0xC0BFFFFF
+    mov eax, acpi_pt - KERNEL_VBASE
+    or  eax, 3
+    mov [boot_pd - KERNEL_VBASE + 770*4],  eax   ; PDE[770]
 
     mov eax, boot_pd - KERNEL_VBASE
     mov cr3, eax
@@ -71,10 +76,19 @@ _start:
     jmp .hang
 
 section '.bss.boot' writeable align 4096
+
+align 4096
 boot_pd:        rb 4096
+
+align 4096
 boot_pt:        rb 4096
+
+align 4096
+public acpi_pt
+acpi_pt:        rb 4096
+
 align 16
-boot_stack:     rb 4096
+boot_stack:     rb 16384
 boot_stack_top:
 boot_magic:     rd 1
 boot_info:      rd 1
