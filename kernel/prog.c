@@ -8,6 +8,13 @@
 #include <kernel/power.h>
 #include <kernel/ata.h>
 #include <kernel/mouse.h>
+#include <kernel/cpu.h>
+#include <kernel/vbe.h>
+#include <kernel/fb.h>
+#include <kernel/sysinfo.h>
+#include <kernel/heap.h>
+#include <stddef.h>
+#include <kernel/drv.h>
 
 static kapi_t kapi;
 static char init_buf[1024];
@@ -17,8 +24,33 @@ _Static_assert(sizeof(kex_header_t) == KEX_HDR_SIZE, "kex header size mismatch")
 static void kapi_init(void);
 int prog_exec(const char *path, const char *arg);
 
+static void *api_alloc(uint32_t n)            { return kmalloc(n); }
+static void  api_free(void *p)                { kfree(p); }
+static void *api_realloc(void *p, uint32_t n) { return krealloc(p, n); }
+static void gfx_info(uint32_t *w, uint32_t *h, uint32_t *pitch)
+{
+    if (w) *w = vbe_width();
+    if (h) *h = vbe_height();
+    if (pitch) *pitch = vbe_pitch();
+}
+
+_Static_assert(offsetof(kapi_t, version) == 0, "kapi ABI: version must be at 0");
+_Static_assert(offsetof(kapi_t, printf)  == 4, "kapi ABI: printf must be at 4");
+_Static_assert(offsetof(kapi_t, getline) == 8, "kapi ABI: getline must be at 8");
+
 static void kapi_init(void)
 {
+    kprintf("OFF printf=%u fs_read=%u fs_write=%u alloc=%u free=%u fs_size=%u\n",
+        (unsigned)offsetof(kapi_t, printf),
+        (unsigned)offsetof(kapi_t, fs_read),
+        (unsigned)offsetof(kapi_t, fs_write_file),
+        (unsigned)offsetof(kapi_t, alloc),
+        (unsigned)offsetof(kapi_t, free),
+        (unsigned)offsetof(kapi_t, fs_filesize));
+    kprintf("OFF2 arg=%u exec=%u\n",
+        (unsigned)offsetof(kapi_t, arg),
+        (unsigned)offsetof(kapi_t, exec));
+
     kapi.version = KAPI_VERSION;
 
     kapi.printf  = kprintf;
@@ -57,6 +89,42 @@ static void kapi_init(void)
     kapi.poll_key    = kbd_poll_char;
     kapi.mouse_poll  = mouse_poll;
     kapi.mouse_state = mouse_get_state;
+
+    kapi.idle         = cpu_idle;
+    kapi.mouse_center = mouse_center;
+    kapi.mouse_debug  = mouse_get_debug;
+
+    kapi.gfx_set_mode  = vbe_set_mode;
+    kapi.gfx_text_mode = vbe_text_mode;
+    kapi.gfx_info      = gfx_info;
+
+    kapi.fb_clear = fb_clear;
+    kapi.fb_pixel = fb_pixel;
+    kapi.fb_rect  = fb_rect;
+    kapi.fb_line  = fb_line;
+    kapi.fb_bmp   = fb_bmp;
+
+    kapi.sys_cpuinfo = sys_cpuinfo;
+    kapi.sys_meminfo = sys_meminfo;
+    kapi.sys_pci     = sys_pci;
+    kapi.sys_time    = sys_time;
+
+    kapi.alloc    = api_alloc;
+    kapi.free     = api_free;
+    kapi.realloc  = api_realloc;
+    kapi.memstat  = heap_stats;
+    kapi.fs_filesize = kerfs_filesize;
+
+    kapi.drv_load = drv_load;
+    kapi.drv_list = drv_list;
+
+    kapi.fb_char      = fb_char;
+    kapi.fb_text      = fb_text;
+    kapi.fb_blit      = fb_blit;
+    kapi.mouse_bounds = mouse_set_bounds;
+    kapi.fs_list      = kerfs_list;
+    kapi.fs_stat      = kerfs_stat;
+    kapi.font8x16 = vga_get_font;
 }
 
 static int kex_magic_ok(const kex_header_t *h)
@@ -146,47 +214,71 @@ int init_autostart(void)
 {
     kapi_init();
 
-    uint32_t len = 0;
+    static const char *autostart_paths[] = {
+        "/system/autostart",
+        "/etc/autostart",
+    };
 
-    if (kerfs_read_file("/etc/autostart", init_buf,
-                        sizeof(init_buf) - 1, &len) == 0) {
-        init_buf[len] = 0;
+    for (uint32_t i = 0;
+         i < sizeof(autostart_paths) / sizeof(autostart_paths[0]);
+         i++) {
+        uint32_t len = 0;
 
-        char *p = init_buf;
+        if (kerfs_read_file(autostart_paths[i], init_buf,
+                            sizeof(init_buf) - 1, &len) == 0) {
+            init_buf[len] = 0;
 
-        while (*p) {
-            while (*p == '\n' || *p == '\r' ||
-                   *p == ' '  || *p == '\t')
-                p++;
+            char *p = init_buf;
 
-            if (!*p)
-                break;
+            while (*p) {
+                while (*p == '\n' || *p == '\r' ||
+                       *p == ' '  || *p == '\t')
+                    p++;
 
-            char *start = p;
+                if (!*p)
+                    break;
 
-            while (*p && *p != '\n')
-                p++;
+                char *start = p;
 
-            char *end = p;
+                while (*p && *p != '\n')
+                    p++;
 
-            while (end > start &&
-                   (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r'))
-                end--;
+                char *end = p;
 
-            char next = *end;
-            *end = 0;
+                while (end > start &&
+                       (end[-1] == ' ' ||
+                        end[-1] == '\t' ||
+                        end[-1] == '\r'))
+                    end--;
 
-            if (end > start)
-                prog_run(start);
+                char next = *end;
+                *end = 0;
 
-            if (next == 0)
-                break;
+                if (end > start)
+                    prog_run(start);
 
-            p = end + 1;
+                if (next == 0)
+                    break;
+
+                p = end + 1;
+            }
+
+            return 0;
         }
-
-        return 0;
     }
 
-    return prog_run("/bin/shell.bin");
+    static const char *shell_paths[] = {
+        "/system/shell.bin",
+        "/bin/shell.bin",
+    };
+
+    for (uint32_t i = 0;
+         i < sizeof(shell_paths) / sizeof(shell_paths[0]);
+         i++) {
+        if (prog_run(shell_paths[i]) == 0)
+            return 0;
+    }
+
+    kprintf("init: no shell found\n");
+    return -1;
 }

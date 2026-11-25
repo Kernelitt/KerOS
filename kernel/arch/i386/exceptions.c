@@ -5,12 +5,12 @@
 #include <kernel/pic.h>
 #include <kernel/kbd.h>
 #include <kernel/mouse.h>
+#include <kernel/irq.h>
 
 void isr_handler(regs_t *r)
 {
-    if (r->vector == 0x21) {
-        kbd_irq();
-        pic_eoi(1);
+    if (r->vector >= 0x20 && r->vector <= 0x2F) {
+        irq_dispatch((uint8_t)(r->vector - 0x20));
         return;
     }
 
@@ -33,11 +33,7 @@ void isr_handler(regs_t *r)
         __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
         kprintf("CR2=%08x\n", cr2);
     }
-    if (r->vector == 0x2C) {
-        mouse_irq();
-        pic_eoi(12);
-        return;
-    }
+
     uint32_t *ebp = (uint32_t *)r->ebp;
     for (int i = 0; i < 16 && ebp; i++) {
         kprintf("  [%u] %08x\n", i, ebp[1]);

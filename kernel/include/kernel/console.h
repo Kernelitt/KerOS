@@ -17,3 +17,15 @@ void scr_putc(char c);
 void scr_puts(const char *s);
 void scr_size(uint32_t *w, uint32_t *h);
 void scr_cursor(int on);
+
+void vga_save_state(void);
+void vga_restore_state(void);
+void vga_save_font(void);
+void vga_restore_font(void);
+int  vga_state_saved(void);
+int  vga_font_saved(void);
+
+void vga_diag(void);
+void vga_force_text_mode(void);
+
+const uint8_t *vga_get_font(void);

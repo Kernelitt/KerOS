@@ -2,7 +2,6 @@ format binary
 use16
 org 0x7E00
 include 'boot/boot.inc'
-; KERNEL_SECTORS приходит из Makefile: fasm -d KERNEL_SECTORS=N
 
 start:
     cli
@@ -29,12 +28,12 @@ end if
     mov eax, cr0
     or  eax, 1
     mov cr0, eax
-    db 0x66, 0xEA               ; jmp ptr16:32 -> 32-битный код
+    db 0x66, 0xEA
     dd pm_entry
     dw 0x08
 
 ; ------------------------- A20 -------------------------
-a20_test:                        ; AX=1 если A20 включена
+a20_test:  
     push ds
     push es
     push si
@@ -42,14 +41,14 @@ a20_test:                        ; AX=1 если A20 включена
     xor ax, ax
     mov ds, ax
     dec ax
-    mov es, ax                  ; ES = 0xFFFF
+    mov es, ax                  
     mov si, 0x0600
-    mov di, 0x0610              ; физ. 0x100600 при включённой A20
+    mov di, 0x0610             
     mov ah, [ds:si]
     mov al, [es:di]
     mov byte [ds:si], 0x00
     mov byte [es:di], 0xFF
-    cmp byte [ds:si], 0xFF      ; совпало -> адрес завернулся -> A20 off
+    cmp byte [ds:si], 0xFF      
     pushf
     mov [ds:si], ah
     mov [es:di], al
@@ -65,22 +64,22 @@ a20_test:                        ; AX=1 если A20 включена
     ret
 
 a20_enable:
-    mov ax, 0x2401              ; способ 1: BIOS
+    mov ax, 0x2401             
     clc
     int 0x15
     call a20_test
     test ax, ax
     jnz .ok
 
-    in  al, 0x92                ; способ 2: fast A20
+    in  al, 0x92              
     or  al, 2
-    and al, 0xFE                ; бит 0 = reset, его не трогаем!
+    and al, 0xFE                
     out 0x92, al
     call a20_test
     test ax, ax
     jnz .ok
 
-    call .kw                    ; способ 3: контроллер клавиатуры
+    call .kw                   
     mov al, 0xAD
     out 0x64, al
     call .kw
@@ -158,8 +157,8 @@ load_kernel:
     mov word  [dap_off],   0
     mov cx, KERNEL_SECTORS
 .loop:
-    mov ax, cx                  ; порциями по 64 сектора (32 КиБ),
-    cmp ax, 64                  ; выровнено -> не пересекаем 64К DMA-границу
+    mov ax, cx                  
+    cmp ax, 64                  
     jbe .n
     mov ax, 64
 .n: mov [dap_cnt], ax
@@ -175,7 +174,7 @@ load_kernel:
     sub cx, ax
     add dword [dap_lba], eax
     adc dword [dap_lba+4], 0
-    shl eax, 5                  ; секторы * 32 = приращение сегмента
+    shl eax, 5                 
     add [dap_seg], ax
     test cx, cx
     jnz .loop
@@ -252,7 +251,7 @@ pm_entry:
     DBG 'P'
 
 if defined CD_BOOT
-    mov esi, CD_KERNEL_ADDR             ; BIOS уже загрузил всё в 0x7C00..
+    mov esi, CD_KERNEL_ADDR             
 else
     mov esi, STAGE_SEG*16
 end if

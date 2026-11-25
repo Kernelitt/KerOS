@@ -5,8 +5,6 @@
 #include <kernel/power.h>
 #include <kernel/keys.h>
 
-#define KBD_STATUS 0x64
-#define KBD_DATA   0x60
 #define TIMEOUT    100000
 
 #define RING_SIZE  256
@@ -77,28 +75,6 @@ static const char keymap_shift[128] = {
     [0x30] = 'B', [0x31] = 'N', [0x32] = 'M', [0x33] = '<',
     [0x34] = '>', [0x35] = '?', [0x39] = ' ',
 };
-
-static int wait_write(void)
-{
-    for (int i = 0; i < TIMEOUT; i++)
-        if (!(inb(KBD_STATUS) & 2))
-            return 0;
-    return -1;
-}
-
-static int wait_read(void)
-{
-    for (int i = 0; i < TIMEOUT; i++)
-        if (inb(KBD_STATUS) & 1)
-            return 0;
-    return -1;
-}
-
-static void flush(void)
-{
-    while (inb(KBD_STATUS) & 1)
-        (void)inb(KBD_DATA);
-}
 
 static void redraw_tail(const char *buf, uint32_t len, uint32_t pos)
 {
@@ -216,52 +192,8 @@ int kbd_getline(char *buf, uint32_t max)
     }
 }
 
-int kbd_init(void)
+void kbd_feed(uint8_t sc)
 {
-    if (wait_write()) return -1;
-    outb(KBD_STATUS, 0xAD);
-    if (wait_write()) return -1;
-    outb(KBD_STATUS, 0xA7);
-
-    flush();
-
-    if (wait_write()) return -1;
-    outb(KBD_STATUS, 0x20);
-    if (wait_read()) return -1;
-
-    uint8_t cfg = inb(KBD_DATA);
-
-    cfg |= 0x01;
-    cfg |= 0x40;
-    cfg &= ~0x02;
-    cfg &= ~0x10;
-    cfg |= 0x20;
-
-    if (wait_write()) return -1;
-    outb(KBD_STATUS, 0x60);
-    if (wait_write()) return -1;
-    outb(KBD_DATA, cfg);
-
-    if (wait_write()) return -1;
-    outb(KBD_STATUS, 0xAE);
-
-    flush();
-    return 0;
-}
-
-void kbd_reset(void)
-{
-    if (wait_write() == 0)
-        outb(KBD_STATUS, 0xFE);
-}
-
-void kbd_irq(void)
-{
-    if (!(inb(KBD_STATUS) & 1))
-        return;
-
-    uint8_t sc = inb(KBD_DATA);
-
     if (sc == 0xE0) {
         e0 = 1;
         return;
@@ -295,6 +227,8 @@ void kbd_irq(void)
         case 0x51: push(KEY_PGDN);   break;
         case 0x53: push(KEY_DELETE); break;
         case 0x52: push(KEY_INSERT); break;
+        case 0x35: push('/');        break;
+        case 0x1C: push('\n');       break;
         default: break;
         }
 
@@ -311,8 +245,8 @@ void kbd_irq(void)
         return;
     }
 
-    if (sc == 0x1D) { ctrl = 1;  return; }
-    if (sc == 0x38) { alt  = 1;  return; }
+    if (sc == 0x1D) { ctrl = 1; return; }
+    if (sc == 0x38) { alt  = 1; return; }
     if (sc == 0x2A || sc == 0x36) { shift = 1; return; }
     if (sc == 0x3A) { caps = !caps; return; }
 
@@ -327,20 +261,9 @@ void kbd_irq(void)
     if (ctrl && alt) {
         char c = keymap[sc];
 
-        if (c == 'q') {
-            power_poweroff();
-            return;
-        }
-
-        if (c == 'h') {
-            power_halt();
-            return;
-        }
-
-        if (c == 'p') {
-            push('/');
-            return;
-        }
+        if (c == 'q') { power_poweroff(); return; }
+        if (c == 'h') { power_halt();     return; }
+        if (c == 'p') { push('/');        return; }
 
         return;
     }
@@ -372,4 +295,26 @@ int kbd_poll_char(void)
     ring_tail = (ring_tail + 1) & RING_MASK;
 
     return (int)k;
+}
+
+int kbd_init(void)
+{
+    ring_head = 0;
+    ring_tail = 0;
+    ctrl = alt = shift = caps = e0 = 0;
+    return 0;
+}
+
+static int wait_write(void)
+{
+    for (int i = 0; i < TIMEOUT; i++)
+        if (!(inb(0x64) & 2))
+            return 0;
+    return -1;
+}
+
+void kbd_reset(void)
+{
+    if (wait_write() == 0)
+        outb(0x64, 0xFE);
 }

@@ -26,7 +26,7 @@ void pic_remap(void)
     outb(PIC1_DATA, m1);
     outb(PIC2_DATA, m2);
 
-    outb(PIC1_DATA, 0xF9);
+    outb(PIC1_DATA, 0xFB);   /* разрешён только IRQ2 (каскад) */
     outb(PIC2_DATA, 0xFF);
 }
 

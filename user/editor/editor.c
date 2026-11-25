@@ -16,6 +16,17 @@
 #define CTRL_Q      0x11
 #define CTRL_S      0x13
 
+#define BTN_W       6
+#define BTN_SAVE_X  60
+#define BTN_QUIT_X  70
+
+static char top_text[SCREEN_W + 1];
+static char bot_text[SCREEN_W + 1];
+
+static int mouse_cx = -1;
+static int mouse_cy = -1;
+static uint32_t prev_btn;
+
 static kapi_t *api;
 
 static char lines[MAX_LINES][MAX_COLS];
@@ -417,11 +428,16 @@ static void fill_bar(uint32_t y, const char *text,
     buf[SCREEN_W] = 0;
 
     uint32_t len = str_len(text);
-
     if (len > SCREEN_W)
         len = SCREEN_W;
 
     mem_move(buf, text, len);
+
+    if (y == 0)
+        mem_move(top_text, buf, SCREEN_W + 1);
+
+    if (y == BOTTOM_ROW)
+        mem_move(bot_text, buf, SCREEN_W + 1);
 
     api->scr_color(fg, bg);
     api->scr_goto(0, y);
@@ -439,7 +455,16 @@ static void draw_top(void)
     if (modified)
         append_str(buf, sizeof(buf), " *");
 
-    fill_bar(0, buf, COL_BLACK, COL_LGREY);
+    api->scr_color(COL_BLACK, COL_LGREY);
+
+    api->scr_goto(BTN_SAVE_X, 0);
+    api->scr_puts("[Save]");
+
+    api->scr_goto(BTN_QUIT_X, 0);
+    api->scr_puts("[Quit]");
+
+    mem_move(top_text + BTN_SAVE_X, "[Save]", BTN_W);
+    mem_move(top_text + BTN_QUIT_X, "[Quit]", BTN_W);
 }
 
 static void draw_bottom(void)
@@ -458,6 +483,59 @@ static void draw_bottom(void)
     }
 
     fill_bar(BOTTOM_ROW, buf, COL_BLACK, COL_LGREY);
+}
+
+static char cell_char(uint32_t x, uint32_t y)
+{
+    if (x >= SCREEN_W)
+        return ' ';
+
+    if (y == 0)
+        return top_text[x];
+
+    if (y == BOTTOM_ROW)
+        return bot_text[x];
+
+    if (y < TEXT_TOP || y >= TEXT_TOP + TEXT_ROWS)
+        return ' ';
+
+    uint32_t row = top_row + (y - TEXT_TOP);
+
+    if (row >= nlines)
+        return ' ';
+
+    uint32_t col = left_col + x;
+    uint32_t len = line_len(row);
+
+    return (col < len) ? lines[row][col] : ' ';
+}
+
+static void draw_mouse(void)
+{
+    if (mouse_cx < 0 || mouse_cy < 0)
+        return;
+
+    if (mouse_cx >= SCREEN_W || mouse_cy > BOTTOM_ROW)
+        return;
+
+    char c = cell_char((uint32_t)mouse_cx, (uint32_t)mouse_cy);
+
+    if (!c)
+        c = ' ';
+
+    uint8_t fg, bg;
+
+    if (mouse_cy == 0 || mouse_cy == BOTTOM_ROW) {
+        fg = COL_WHITE;
+        bg = COL_BLACK;
+    } else {
+        fg = COL_BLACK;
+        bg = COL_LCYAN;
+    }
+
+    api->scr_color(fg, bg);
+    api->scr_goto((uint32_t)mouse_cx, (uint32_t)mouse_cy);
+    api->scr_putc(c);
 }
 
 static void draw_text(void)
@@ -496,11 +574,11 @@ static void draw(void)
     draw_top();
     draw_text();
     draw_bottom();
+    draw_mouse();
 
     api->scr_color(COL_LGREY, COL_BLUE);
     api->scr_goto(cur_col - left_col,
                   TEXT_TOP + (cur_row - top_row));
-
     api->scr_cursor(1);
 }
 
@@ -618,45 +696,117 @@ PROGRAM_ENTRY void prog_main(kapi_t *a)
 
     new_file();
     load_file();
+
+    if (api->mouse_state) {
+        int32_t mx, my;
+        uint32_t mb;
+
+        api->mouse_state(&mx, &my, &mb);
+
+        mouse_cx = (int)(mx / 8);
+        mouse_cy = (int)(my / 16);
+
+        if (mouse_cx < 0) mouse_cx = 0;
+        if (mouse_cx >= SCREEN_W) mouse_cx = SCREEN_W - 1;
+        if (mouse_cy < 0) mouse_cy = 0;
+        if (mouse_cy > BOTTOM_ROW) mouse_cy = BOTTOM_ROW;
+
+        prev_btn = mb;
+    }
+
     draw();
 
     for (;;) {
-        int k = api->getc();
+        int changed = 0;
 
-        if (k == CTRL_Q)
-            break;
+        int k = api->poll_key ? api->poll_key() : api->getc();
 
-        if (k == CTRL_S) {
-            save_file();
-        } else if (k == KEY_LEFT) {
-            move_left();
-        } else if (k == KEY_RIGHT) {
-            move_right();
-        } else if (k == KEY_UP) {
-            move_up();
-        } else if (k == KEY_DOWN) {
-            move_down();
-        } else if (k == KEY_HOME) {
-            move_home();
-        } else if (k == KEY_END) {
-            move_end();
-        } else if (k == KEY_PGUP) {
-            page_up();
-        } else if (k == KEY_PGDN) {
-            page_down();
-        } else if (k == '\b') {
-            backspace();
-        } else if (k == KEY_DELETE) {
-            delete_key();
-        } else if (k == '\n' || k == '\r') {
-            press_enter();
-        } else if (k >= 32 && k <= 126) {
-            insert_char((char)k);
-        } else {
-            set_msg("");
+        if (k >= 0) {
+            changed = 1;
+
+            if (k == CTRL_Q)
+                break;
+
+            if (k == CTRL_S) {
+                save_file();
+            } else if (k == KEY_LEFT) {
+                move_left();
+            } else if (k == KEY_RIGHT) {
+                move_right();
+            } else if (k == KEY_UP) {
+                move_up();
+            } else if (k == KEY_DOWN) {
+                move_down();
+            } else if (k == KEY_HOME) {
+                move_home();
+            } else if (k == KEY_END) {
+                move_end();
+            } else if (k == KEY_PGUP) {
+                page_up();
+            } else if (k == KEY_PGDN) {
+                page_down();
+            } else if (k == '\b') {
+                backspace();
+            } else if (k == KEY_DELETE) {
+                delete_key();
+            } else if (k == '\n' || k == '\r') {
+                press_enter();
+            } else if (k >= 32 && k <= 126) {
+                insert_char((char)k);
+            } else {
+                set_msg("");
+            }
         }
 
-        draw();
+        if (api->mouse_poll) {
+            int32_t mx, my;
+            uint32_t mb;
+
+            if (api->mouse_poll(&mx, &my, &mb)) {
+                changed = 1;
+
+                int ncx = (int)(mx / 8);
+                int ncy = (int)(my / 16);
+
+                if (ncx < 0) ncx = 0;
+                if (ncx >= SCREEN_W) ncx = SCREEN_W - 1;
+                if (ncy < 0) ncy = 0;
+                if (ncy > BOTTOM_ROW) ncy = BOTTOM_ROW;
+
+                mouse_cx = ncx;
+                mouse_cy = ncy;
+
+                int click = (mb & 1) && !(prev_btn & 1);
+                prev_btn = mb;
+
+                if (click) {
+                    if (ncy == 0 &&
+                        ncx >= BTN_SAVE_X && ncx < BTN_SAVE_X + BTN_W) {
+                        save_file();
+                    } else if (ncy == 0 &&
+                               ncx >= BTN_QUIT_X && ncx < BTN_QUIT_X + BTN_W) {
+                        break;
+                    } else if (ncy >= TEXT_TOP && ncy < TEXT_TOP + TEXT_ROWS) {
+                        uint32_t row = top_row + (uint32_t)(ncy - TEXT_TOP);
+
+                        if (row < nlines) {
+                            cur_row = row;
+
+                            uint32_t col = left_col + (uint32_t)ncx;
+                            uint32_t len = line_len(row);
+
+                            cur_col = (col > len) ? len : col;
+                            set_msg("");
+                        }
+                    }
+                }
+            }
+        }
+
+        if (changed)
+            draw();
+        else
+            __asm__ volatile ("sti; hlt");
     }
 
     api->scr_color(COL_LGREY, COL_BLACK);

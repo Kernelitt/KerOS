@@ -30,6 +30,8 @@ static void gate(int n, uint32_t off, uint8_t flags)
     idt[n].off_hi = (off >> 16) & 0xFFFF;
 }
 
+extern uint32_t irq_table[16];
+
 void idt_init(void)
 {
     memset(idt, 0, sizeof(idt));
@@ -37,11 +39,10 @@ void idt_init(void)
     for (int i = 0; i < 32; i++)
         gate(i, isr_table[i], 0x8E);
 
-    gate(0x21, (uint32_t)irq1, 0x8E);
-    gate(0x2C, (uint32_t)irq12, 0x8E);  
+    for (int i = 0; i < 16; i++)
+        gate(0x20 + i, irq_table[i], 0x8E);
 
     idtr.limit = sizeof(idt) - 1;
     idtr.base  = (uint32_t)idt;
-
     __asm__ volatile ("lidt %0" : : "m"(idtr));
 }

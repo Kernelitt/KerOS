@@ -1122,6 +1122,117 @@ int kerfs_read_file(const char *path, void *buf,
     return 0;
 }
 
+_Static_assert(sizeof(fs_entry_t) == 80, "fs_entry_t size mismatch");
+
+int kerfs_list(const char *path, fs_entry_t *out, uint32_t max)
+{
+    if (!out || max == 0)
+        return -1;
+
+    uint32_t ino;
+
+    if (kerfs_resolve(path, &ino))
+        return -1;
+
+    kerfs_inode_t inode;
+
+    if (read_inode(ino, &inode))
+        return -1;
+
+    if (inode.type != KERFS_TYPE_DIR)
+        return -1;
+
+    uint32_t count = 0;
+    uint32_t block = inode.first_block;
+    uint32_t remaining = inode.size;
+
+    while (block && block != KERFS_FAT_EOF &&
+           remaining >= sizeof(kerfs_dirent_t)) {
+        if (read_block(block, blkbuf))
+            return -1;
+
+        uint32_t chunk = remaining > ATA_SECTOR_SIZE
+            ? ATA_SECTOR_SIZE
+            : remaining;
+
+        uint32_t entries = chunk / sizeof(kerfs_dirent_t);
+
+        for (uint32_t i = 0; i < entries; i++) {
+            kerfs_dirent_t *d =
+                (kerfs_dirent_t *)(blkbuf + i * sizeof(kerfs_dirent_t));
+
+            if (!d->inode)
+                continue;
+
+            if (count >= max)
+                return (int)count;
+
+            fs_entry_t *e = &out[count];
+
+            uint32_t n = d->name_len;
+
+            if (n > KERFS_NAME_MAX)
+                n = KERFS_NAME_MAX;
+            if (n > FS_NAME_MAX - 1)
+                n = FS_NAME_MAX - 1;
+
+            memcpy(e->name, d->name, n);
+            e->name[n] = 0;
+
+            e->inode = d->inode;
+            e->type = 0;
+            e->size = 0;
+            e->reserved = 0;
+
+            kerfs_inode_t child;
+
+            if (read_inode(d->inode, &child) == 0) {
+                e->type = child.type;
+                e->size = child.size;
+            }
+
+            count++;
+        }
+
+        remaining -= chunk;
+
+        if (remaining == 0)
+            break;
+
+        uint32_t next;
+
+        if (fat_next(block, &next))
+            return -1;
+
+        block = next;
+    }
+
+    return (int)count;
+}
+
+int kerfs_stat(const char *path, uint32_t *type, uint32_t *size)
+{
+    uint32_t ino;
+
+    if (kerfs_resolve(path, &ino))
+        return -1;
+
+    kerfs_inode_t inode;
+
+    if (read_inode(ino, &inode))
+        return -1;
+
+    if (inode.type == KERFS_TYPE_FREE)
+        return -1;
+
+    if (type)
+        *type = inode.type;
+    if (size)
+        *size = inode.size;
+
+    return 0;
+}
+
 int kerfs_ls(const char *path)
 {
     uint32_t ino;
@@ -1241,6 +1352,25 @@ int kerfs_cat(const char *path)
         block = next;
     }
 
+    return 0;
+}
+
+int kerfs_filesize(const char *path, uint32_t *size)
+{
+    if (!path || !size)
+        return -1;
+
+    uint32_t ino;
+
+    if (kerfs_resolve(path, &ino))
+        return -1;
+
+    kerfs_inode_t inode;
+
+    if (read_inode(ino, &inode))
+        return -1;
+
+    *size = inode.size;
     return 0;
 }
 

@@ -1,175 +1,173 @@
-BUILD   := build
-AS      := fasm
+# ---------------- инструменты ----------------
 CC      := clang
-LD      := $(shell command -v ld.lld || command -v ld.lld-18 || command -v ld.lld-17)
-OBJCOPY := $(shell command -v llvm-objcopy || command -v objcopy)
-NM      := $(shell command -v llvm-nm || command -v nm)
-QEMU    := $(shell command -v qemu-system-i386 || command -v qemu-system-x86_64)
+LD      := /usr/bin/ld.lld
+OBJCOPY := /usr/bin/objcopy
+FASM    ?= fasm
+PYTHON  ?= python3
+QEMU    ?= qemu-system-i386
 
-# ------------------------------------------------------------
-# user/shell
-# ------------------------------------------------------------
-
-USER_C_FILES  := $(shell find user -name '*.c' 2>/dev/null)
-USER_BIN_DIR  := $(BUILD)/user-bin
-USER_STAMP    := $(BUILD)/user.stamp
-
-$(USER_STAMP): tools/build_user.py user/prog.ld.in $(USER_C_FILES)
-	@rm -rf $(USER_BIN_DIR)
-	@mkdir -p $(USER_BIN_DIR)
-	python3 tools/build_user.py \
-	    --cc "$(CC)" \
-	    --ld "$(LD)" \
-	    --objcopy "$(OBJCOPY)" \
-	    --cflags "$(CFLAGS)" \
-	    --build "$(BUILD)" \
-	    --out "$(USER_BIN_DIR)"
-	touch $@
-
-# ------------------------------------------------------------
-# staging fsroot and KerFS image
-# ------------------------------------------------------------
-
-FSROOT_SRC    := fsroot
-FSROOT_STAGE  := $(BUILD)/fsroot
-FSROOT_STAMP  := $(BUILD)/fsroot.stamp
-FSROOT_FILES  := $(shell find $(FSROOT_SRC) -type f 2>/dev/null)
-
-$(BUILD)/fsroot.stamp: $(USER_STAMP) $(FSROOT_FILES)
-	rm -rf $(FSROOT_STAGE)
-	cp -a $(FSROOT_SRC) $(FSROOT_STAGE)
-	mkdir -p $(FSROOT_STAGE)/etc
-	mkdir -p $(FSROOT_STAGE)/bin
-	cp $(USER_BIN_DIR)/*.bin $(FSROOT_STAGE)/bin/
-	@if [ ! -f $(FSROOT_STAGE)/etc/autostart ]; then \
-	    printf '/bin/shell.bin\n' > $(FSROOT_STAGE)/etc/autostart; \
-	fi
-	touch $@
-
-$(BUILD)/fs.img: tools/mkfs.py $(FSROOT_STAMP)
-	python3 tools/mkfs.py $(FSROOT_STAGE) $@ --sectors $(FS_SECTORS)
-
-# ------------------------------------------------------------
-
-
-IMG_SECTORS := 64512            # 64 cyl * 16 heads * 63 spt — совпадает с Bochs
-FS_START_LBA := 2048
-FS_SECTORS   := 32768
-FSROOT       := fsroot
-
+BUILD   := build
 
 CFLAGS := --target=i686-elf -march=i686 -std=c11 -ffreestanding -fno-builtin \
           -fno-stack-protector -fno-pic -fno-pie -fno-asynchronous-unwind-tables \
           -mno-sse -mno-mmx -msoft-float -fno-omit-frame-pointer \
-          -Wall -Wextra -Werror -O2 -g -Ikernel/include \
-		  -DKERFS_START_LBA=$(FS_START_LBA)
+          -Wall -Wextra -Werror -O2 -g -Ikernel/include -DKERFS_START_LBA=2048
 
-LDFLAGS := -m elf_i386 -nostdlib -static -z noexecstack --build-id=none \
-           -T kernel/kernel.ld
+# linker script ядра — ищем автоматически
+KERNEL_LD := $(firstword $(wildcard kernel/kernel.ld kernel.ld \
+                             boot/kernel.ld kernel/arch/i386/kernel.ld))
+ifeq ($(KERNEL_LD),)
+$(error kernel linker script not found — задайте KERNEL_LD вручную)
+endif
 
-C_SRCS := $(shell find kernel -name '*.c')
-A_SRCS := $(shell find kernel -name '*.asm')
+# ---------------- исходники ----------------
+K_ASM   := $(wildcard kernel/arch/i386/*.asm)
+K_C     := $(shell find kernel -name '*.c')
 
-C_OBJS := $(patsubst %.c,$(BUILD)/%.o,$(C_SRCS))
-A_OBJS := $(patsubst %.asm,$(BUILD)/%.asm.o,$(A_SRCS))
+O_ASM   := $(patsubst %.asm,$(BUILD)/%.asm.o,$(K_ASM))
+O_C     := $(patsubst %.c,$(BUILD)/%.o,$(K_C))
 
+O_ENTRY := $(BUILD)/kernel/arch/i386/entry.asm.o
+OBJS    := $(O_ENTRY) $(filter-out $(O_ENTRY),$(O_ASM) $(O_C))
+
+USER_SRC := $(shell find user -name '*.c' -o -name '*.asm' 2>/dev/null)
+DRV_SRC  := $(shell find drivers -name '*.c' -o -name '*.asm' 2>/dev/null)
+FS_SRC   := $(shell find fsroot -type f 2>/dev/null)
+
+.PHONY: all clean check run-sdl run-gtk run-vga fs-reset
+
+all: $(BUILD)/os.img
+
+# ---------------- загрузчик ----------------
+$(BUILD)/stage1.bin: boot/stage1.asm
+	@mkdir -p $(dir $@)
+	$(FASM) $< $@
+
+# stage2 зависит от kernel.bin: размер ядра в секторах считается на месте
+$(BUILD)/stage2.bin: boot/stage2.asm $(BUILD)/kernel.bin
+	@mkdir -p $(dir $@)
+	$(FASM) -d KERNEL_SECTORS=$$(( ( $$(stat -c%s $(BUILD)/kernel.bin) + 511 ) / 512 )) \
+	        -d KERFS_START_LBA=2048 \
+	        $< $@
+
+# ---------------- ядро ----------------
 $(BUILD)/%.asm.o: %.asm
 	@mkdir -p $(dir $@)
-	$(AS) $< $@
-
-QEMU_BASE := -m 64 \
-             -debugcon file:$(BUILD)/debugcon.log -global isa-debugcon.iobase=0x402
-
-.PHONY: all run run-iso debug gdb bochs clean dump
-all: $(BUILD)/os.img $(BUILD)/os.iso
+	$(FASM) $< $@
 
 $(BUILD)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
-	
-$(BUILD)/kernel.elf: $(A_OBJS) $(C_OBJS) kernel/kernel.ld
-	$(LD) $(LDFLAGS) -o $@ $(A_OBJS) $(C_OBJS) -Map $(BUILD)/kernel.map
+
+$(BUILD)/kernel.elf: $(OBJS) $(KERNEL_LD)
+	$(LD) -m elf_i386 -nostdlib -static --build-id=none \
+	      -T $(KERNEL_LD) -o $@ $(OBJS)
 
 $(BUILD)/kernel.bin: $(BUILD)/kernel.elf
 	$(OBJCOPY) -O binary $< $@
 
-$(BUILD)/stage1.bin: boot/stage1.asm boot/boot.inc
-	@mkdir -p $(BUILD)
-	$(AS) $< $@
+# ---------------- пользовательские программы ----------------
+$(BUILD)/user.stamp: tools/build_user.py user/prog.ld.in \
+                     kernel/include/kernel/prog.h $(USER_SRC)
+	@rm -rf $(BUILD)/user-bin
+	@mkdir -p $(BUILD)/user-bin
+	$(PYTHON) tools/build_user.py \
+	    --cc "$(CC)" --ld "$(LD)" --objcopy "$(OBJCOPY)" \
+	    --fasm "$(FASM)" --cflags "$(CFLAGS)" \
+	    --build "$(BUILD)" --out "$(BUILD)/user-bin"
+	@touch $@
 
-$(BUILD)/stage2.bin: boot/stage2.asm boot/boot.inc $(BUILD)/kernel.bin
-	@sz=$$(stat -c%s $(BUILD)/kernel.bin); sec=$$(( (sz + 511) / 512 )); \
-	 if [ $$sec -gt 1024 ]; then echo "kernel.bin > 512K — расширь staging"; exit 1; fi; \
-	 echo "kernel: $$sz bytes / $$sec sectors"; \
-	 $(AS) -d KERNEL_SECTORS=$$sec $< $@
+# ---------------- ДРАЙВЕРЫ ----------------
+$(BUILD)/drv.stamp: tools/build_drv.py drivers/drv.ld.in \
+                    kernel/include/kernel/drv.h $(DRV_SRC)
+	@rm -rf $(BUILD)/drv-bin
+	@mkdir -p $(BUILD)/drv-bin
+	$(PYTHON) tools/build_drv.py \
+	    --cc "$(CC)" --ld "$(LD)" --objcopy "$(OBJCOPY)" \
+	    --fasm "$(FASM)" --cflags "$(CFLAGS)" \
+	    --build "$(BUILD)" --out "$(BUILD)/drv-bin"
+	@touch $@
 
-$(BUILD)/os.img: $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/kernel.bin $(BUILD)/fs.img
-	dd if=/dev/zero of=$@ bs=512 count=$(IMG_SECTORS) status=none
-	dd if=$(BUILD)/stage1.bin of=$@ bs=512 seek=0  conv=notrunc status=none
-	dd if=$(BUILD)/stage2.bin of=$@ bs=512 seek=1  conv=notrunc status=none
-	dd if=$(BUILD)/kernel.bin of=$@ bs=512 seek=33 conv=notrunc status=none
-	dd if=$(BUILD)/fs.img of=$@ bs=512 seek=$(FS_START_LBA) conv=notrunc status=none
+# ---------------- корень ФС ----------------
+$(BUILD)/fsroot.stamp: $(BUILD)/user.stamp $(BUILD)/drv.stamp $(FS_SRC)
+	@rm -rf $(BUILD)/fsroot
+	@mkdir -p $(BUILD)/fsroot
+	@if [ -d fsroot ]; then cp -a fsroot/. $(BUILD)/fsroot/; fi
+	@mkdir -p $(BUILD)/fsroot/system/drivers
+	@mkdir -p $(BUILD)/fsroot/system/scripts
+	@mkdir -p $(BUILD)/fsroot/system/fonts
+	@mkdir -p $(BUILD)/fsroot/apps
+	@mkdir -p $(BUILD)/fsroot/data
+	@for f in $(BUILD)/user-bin/*.bin; do \
+	    n=$$(basename $$f); \
+	    if [ "$$n" = "shell.bin" ]; then \
+	        cp $$f $(BUILD)/fsroot/system/shell.bin; \
+	    else \
+	        cp $$f $(BUILD)/fsroot/apps/$$n; \
+	    fi; \
+	done
+	cp $(BUILD)/drv-bin/*.drv $(BUILD)/fsroot/system/drivers/
+	printf '/apps/gui-shell.bin\n' > $(BUILD)/fsroot/system/autostart
+	@touch $@
+$(BUILD)/fs.img: $(BUILD)/fsroot.stamp tools/mkfs.py
+	$(PYTHON) tools/mkfs.py $(BUILD)/fsroot $@ --sectors 32768
 
-# --- ISO: El Torito, no-emulation. BIOS грузит ВЕСЬ boot.img в 0x7C00 ---
-$(BUILD)/stage1_cd.bin: boot/stage1.asm boot/boot.inc
-	@mkdir -p $(BUILD)
-	$(AS) -d CD_BOOT=1 $< $@
+# ---------------- образ диска ----------------
+$(BUILD)/os.img: $(BUILD)/stage1.bin $(BUILD)/stage2.bin \
+                 $(BUILD)/kernel.bin $(BUILD)/fs.img
+	dd if=/dev/zero of=$@ bs=512 count=64512 status=none
+	dd if=$(BUILD)/stage1.bin of=$@ bs=512 seek=0    conv=notrunc status=none
+	dd if=$(BUILD)/stage2.bin of=$@ bs=512 seek=1    conv=notrunc status=none
+	dd if=$(BUILD)/kernel.bin of=$@ bs=512 seek=33   conv=notrunc status=none
+	dd if=$(BUILD)/fs.img     of=$@ bs=512 seek=2048 conv=notrunc status=none
 
-$(BUILD)/stage2_cd.bin: boot/stage2.asm boot/boot.inc $(BUILD)/kernel.bin
-	@sz=$$(stat -c%s $(BUILD)/kernel.bin); sec=$$(( (sz + 511) / 512 )); \
-	 $(AS) -d CD_BOOT=1 -d KERNEL_SECTORS=$$sec $< $@
+# ---------------- проверка окружения ----------------
+check:
+	@echo "KERNEL_LD  = $(KERNEL_LD)"
+	@echo "--- tools ---"
+	@ls -l tools/build_user.py tools/build_drv.py tools/mkfs.py 2>&1
+	@echo "--- templates ---"
+	@ls -l user/prog.ld.in drivers/drv.ld.in 2>&1
+	@echo "--- drivers ---"
+	@find drivers -name '*.c' -o -name '*.asm' 2>/dev/null
+	@echo "--- built ---"
+	@ls -l $(BUILD)/user-bin $(BUILD)/drv-bin 2>&1
 
-$(BUILD)/boot.img: $(BUILD)/stage1_cd.bin $(BUILD)/stage2_cd.bin $(BUILD)/kernel.bin
-	cat $^ > $@
-	@sz=$$(stat -c%s $@); truncate -s $$(( (sz + 511) / 512 * 512 )) $@
-
-$(BUILD)/os.iso: $(BUILD)/boot.img
-	@mkdir -p $(BUILD)/iso
-	cp $< $(BUILD)/iso/boot.img
-	@sec=$$(( $$(stat -c%s $<) / 512 )); \
-	 xorriso -as mkisofs -o $@ -V MYOS32 -b boot.img -c boot.cat \
-	         -no-emul-boot -boot-load-size $$sec $(BUILD)/iso
+# ---------------- запуск ----------------
 
 
-run-power: $(BUILD)/os.img
-	$(QEMU) -m 64 \
-	  -debugcon file:$(BUILD)/debugcon.log -global isa-debugcon.iobase=0x402 \
-	  -drive file=$<,format=raw -display none -serial mon:stdio
-
-run-iso: $(BUILD)/os.iso
-	$(QEMU) $(QEMU_BASE) -cdrom $< -display none -serial mon:stdio
-
-run-vga: $(BUILD)/os.img
-	$(QEMU) $(QEMU_BASE) -drive file=$<,format=raw -display curses \
-	        -serial file:$(BUILD)/serial.log
-
-run-vga-debug: $(BUILD)/os.img
-	$(QEMU) -m 64 -no-reboot -no-shutdown \
-	  -debugcon file:$(BUILD)/debugcon.log -global isa-debugcon.iobase=0x402 \
-	  -drive file=$<,format=raw -display curses \
-	  -serial file:$(BUILD)/serial.log \
-	  -d int,cpu_reset,guest_errors -D $(BUILD)/qemu.log
 
 run-sdl: $(BUILD)/os.img
 	$(QEMU) -m 64 \
 	  -debugcon file:$(BUILD)/debugcon.log -global isa-debugcon.iobase=0x402 \
-	  -drive file=$<,format=raw \
+	  -drive file=$<,format=raw -display sdl
+
+run-gtk: $(BUILD)/os.img
+	$(QEMU) -m 64 \
+	  -debugcon file:$(BUILD)/debugcon.log -global isa-debugcon.iobase=0x402 \
+	  -drive file=$<,format=raw -display gtk
+
+run-vga: $(BUILD)/os.img
+	$(QEMU) -m 64 \
+	  -debugcon file:$(BUILD)/debugcon.log -global isa-debugcon.iobase=0x402 \
+	  -drive file=$<,format=raw -display curses
+
+run-usb: $(BUILD)/os.img $(BUILD)/usbtest.img
+	$(QEMU) -m 64 \
+	  -debugcon file:$(BUILD)/debugcon.log -global isa-debugcon.iobase=0x402 \
+	  -drive file=$(BUILD)/os.img,format=raw,if=ide,index=0 \
+	  -device qemu-xhci,id=xhci \
+	  -device usb-kbd,bus=xhci.0 \
+	  -device usb-mouse,bus=xhci.0 \
+	  -drive file=$(BUILD)/usbtest.img,format=raw,if=none,id=ud \
+	  -device usb-storage,bus=xhci.0,drive=ud \
 	  -display sdl
-	  
-# --- отладка ---
-gdb-server: $(BUILD)/os.img
-	$(QEMU) $(QEMU_BASE) -drive file=$<,format=raw -display none \
-	        -serial file:$(BUILD)/serial.log -d int,cpu_reset,guest_errors \
-	        -D $(BUILD)/qemu.log -s -S
 
-gdb:
-	gdb -q -x debug/gdbinit
-
-bochs: $(BUILD)/os.img
-	bochs -q -f debug/bochsrc
-
-dump: $(BUILD)/kernel.elf
-	llvm-objdump -d -M intel $< | less
+$(BUILD)/usbtest.img:
+	dd if=/dev/zero of=$@ bs=1M count=16 status=none
+	printf 'KEROS-USB-TEST' | dd of=$@ bs=512 seek=0 conv=notrunc status=none
+	
+fs-reset: clean all
 
 clean:
 	rm -rf $(BUILD)

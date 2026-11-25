@@ -19,6 +19,9 @@ static uint8_t  reset_space;
 static uint64_t reset_addr;
 static uint8_t  reset_value;
 
+static uint32_t pm_tmr_blk;
+static int      pm_tmr_wide;
+
 static uint16_t rd16(const uint8_t *p)
 {
     return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
@@ -321,6 +324,12 @@ int acpi_init(void)
     pm1b_cnt        = rd32(fadt + 68);
     smi_cmd         = rd32(fadt + 48);
     acpi_enable_cmd = fadt[52];
+    pm_tmr_blk = rd32(fadt + 76);
+    if (flen >= 116)
+        pm_tmr_wide = (int)((rd32(fadt + 112) >> 8) & 1u);
+
+    kprintf("acpi: PM_TMR=%04x %s\n",
+            pm_tmr_blk, pm_tmr_wide ? "32bit" : "24bit");
 
     uint32_t dsdt_phys = rd32(fadt + 40);
 
@@ -397,6 +406,45 @@ int acpi_poweroff(void)
     }
 
     return 0;
+}
+
+uint32_t acpi_pmtmr(void)
+{
+    if (!pm_tmr_blk)
+        return 0;
+
+    uint32_t v = inl((uint16_t)pm_tmr_blk);
+    return pm_tmr_wide ? v : (v & 0x00FFFFFFu);
+}
+
+void acpi_udelay(uint32_t us)
+{
+    if (!pm_tmr_blk) {
+        while (us--) {
+            for (int i = 0; i < 100; i++)
+                io_wait();
+        }
+        return;
+    }
+
+    uint32_t mask = pm_tmr_wide ? 0xFFFFFFFFu : 0x00FFFFFFu;
+
+    while (us) {
+        uint32_t chunk = us > 1000u ? 1000u : us;
+        us -= chunk;
+
+        uint32_t need = (chunk * 3579545u) / 1000000u;
+        if (!need)
+            need = 1;
+
+        uint32_t start = inl((uint16_t)pm_tmr_blk) & mask;
+
+        for (;;) {
+            uint32_t now = inl((uint16_t)pm_tmr_blk) & mask;
+            if (((now - start) & mask) >= need)
+                break;
+        }
+    }
 }
 
 int acpi_reset(void)

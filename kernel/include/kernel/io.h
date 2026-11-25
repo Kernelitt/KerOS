@@ -21,6 +21,18 @@ static inline uint16_t inw(uint16_t p) {
     return v;
 }
 
+static inline void outl(uint16_t p, uint32_t v)
+{
+    __asm__ volatile ("outl %0, %1" : : "a"(v), "Nd"(p));
+}
+
+static inline uint32_t inl(uint16_t p)
+{
+    uint32_t v;
+    __asm__ volatile ("inl %1, %0" : "=a"(v) : "Nd"(p));
+    return v;
+}
+
 static inline void io_wait(void) { outb(0x80, 0); }
 
 #define BOCHS_BREAK() __asm__ volatile ("xchgw %%bx, %%bx" : : : "memory")

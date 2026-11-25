@@ -4,7 +4,7 @@ org 0x7C00
 include 'boot/boot.inc'
 
 start:
-    jmp 0x0000:.init            ; нормализуем CS: BIOS может дать 0x07C0:0x0000
+    jmp 0x0000:.init          
 
 .init:
     cli
@@ -12,10 +12,10 @@ start:
     mov ds, ax
     mov es, ax
     mov ss, ax
-    mov sp, STAGE1_ADDR         ; стек растёт вниз, под нами свободная зона
+    mov sp, STAGE1_ADDR        
     sti
     cld
-    mov [BOOTDRV_ADDR], dl      ; BIOS передаёт номер загрузочного диска в DL
+    mov [BOOTDRV_ADDR], dl    
     DBG '1'
     mov si, msg
     call puts
@@ -30,7 +30,7 @@ if ~ defined CD_BOOT
     cmp bx, 0xAA55
     jne .noedd
 
-    mov si, dap                 ; читаем stage2 (LBA 1..32) в 0x7E00
+    mov si, dap               
     mov ah, 0x42
     mov dl, [BOOTDRV_ADDR]
     int 0x13
@@ -48,7 +48,7 @@ end if
           hlt
           jmp .hang
 
-puts:                            ; DS:SI -> экран через BIOS teletype
+puts:                          
     lodsb
     test al, al
     jz .r
@@ -64,10 +64,10 @@ msg_disk db 'disk err', 0
 
 if ~ defined CD_BOOT
 dap:
-    db 0x10, 0                  ; размер пакета, reserved
+    db 0x10, 0                
     dw STAGE2_SECTORS
-    dw STAGE2_ADDR, 0x0000      ; offset, segment
-    dq 1                        ; стартовый LBA
+    dw STAGE2_ADDR, 0x0000      
+    dq 1                       
 end if
 
 if defined CD_BOOT
@@ -75,8 +75,6 @@ if defined CD_BOOT
 else
     rb 446-($-start)
 
-    ; один активный раздел, покрывающий образ.
-    ; KerOS его пока не использует, но некоторым BIOS это нужно для USB-HDD boot.
     db 0x80             ; active
     db 0x00, 0x02, 0x00 ; CHS start: head 0, sector 2, cyl 0
     db 0x83             ; type: Linux
@@ -84,7 +82,7 @@ else
     dd 1                ; LBA start
     dd DISK_SECTORS-1   ; sectors
 
-    rb 48               ; остальные 3 partition entries
+    rb 48               
 end if
 
 dw 0xAA55
