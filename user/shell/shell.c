@@ -330,7 +330,7 @@ static int shell_exec_line(char *line)
             } else {
                 const char *path = arg[0] ? first_token(arg) : "/untitled.txt";
 
-                if (api->exec("/bin/editor.bin", path) != 0) {
+                if (api->exec("/apps/editor.bin", path) != 0) {
                     api->scr_color(COL_LRED, COL_BLACK);
                     api->printf("edit: failed to start editor\n");
                     reset_color(api);

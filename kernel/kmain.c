@@ -23,6 +23,7 @@
 #include <kernel/usb_pci.h>
 #include <kernel/ps2_core.h>
 #include <kernel/xhci.h>
+#include <kernel/block.h>
 
 static const char *e820_type(uint32_t t) {
     switch (t) {
@@ -37,18 +38,14 @@ static const char *e820_type(uint32_t t) {
 
 void kmain(uint32_t magic, uint32_t bi_phys) {
     console_init();
-    kprintf(" ##   ###                    .####.    :####:        .####.       #######   ##\n");    
-    kprintf(" ##   ##                     ######   :######        ######       #######   ##\n");    
-    kprintf(" ## :##:                    :##  ##:  ##:  :#       :##  ##:      ##        ##\n");    
-    kprintf(" ##.##:    .####:   ##.#### ##:  :##  ##            ##:  :##      ##        ##\n");    
-    kprintf(" #####    .######:  ####### ##    ##  ###:          ##    ##      ##### .   ##\n");    
-    kprintf(" #####    ##:  :##  ###.    ##    ##  :#####:       ## ## ##      #######.  ##\n");    
-    kprintf(" #####:   ########  ##      ##    ##   .#####:      ## ## ##      #:  .###  ##\n");    
-    kprintf(" ##::##   ########  ##      ##    ##      :###      ##    ##            ##  ##\n");    
-    kprintf(" ##  ##   ##        ##      ##:  :##        ##      ##:  :##            ##    \n");    
-    kprintf(" ##  :##  ###.  :#  ##      :##  ##:  #:.  :##      :##  ##:  ##  #:  .###    \n");    
-    kprintf(" ##   ##  .#######  ##       ######   #######:       ######   ##  #######.  ##\n");
-    kprintf(" ##   :##  .#####:  ##       .####.   .#####:        .####.   ##  :#### .   ##\n");
+    kprintf("#:::'##:'#######:'#######:::'#####:::'######:::::'#####:::::::::'#######::'###\n");    
+    kprintf("#::'##:: #.....:: #.... ##:'#.... #:'##... ##:::'##.. ##:::::::'##.... ##: ###\n");    
+    kprintf("#:'##::: #::::::: #:::: ##: #:::: #: ##:::..:::'##:::: ##:::::: ##::::..:: ###\n");    
+    kprintf("####:::: #####::: #######:: #:::: #:. ######::: ##:::: ##:::::: ########::: #:\n");    
+    kprintf("#. ##::: #...:::: #.. ##::: #:::: #::..... ##:: ##:::: ##:::::: ##.... ##::.::\n");    
+    kprintf("#:. ##:: #::::::: #::. ##:: #:::: #:'##::: ##::. ##:: ##::'###: ##:::: ##:'###\n");    
+    kprintf("#::. ##: #######: #:::. ##:. #####::. ######::::. #####::: ###:. #######:: ###\n");    
+    kprintf(".:::..::.......::.:::::..::.......:::......::::::.....::::...:::.......:::...:\n");      
 
     
     if (magic != BOOTINFO_MAGIC)
@@ -98,41 +95,32 @@ void kmain(uint32_t magic, uint32_t bi_phys) {
     heap_init();
     drv_mem_init();
     drv_init();
+
+    block_init();
+    block_ata_init();
+
     vbe_init();
 
     usb_pci_report();
     xhci_probe_all();
 
-    /* --- ввод ДО файловой системы --- */
-    __asm__ volatile ("sti");
-
-    int fb = ps2_core_start(1, 1);
-    kprintf("ps2: built-in kbd=%d mouse=%d\n", fb & 1, (fb >> 1) & 1);
-
-    input_selftest();
-
-    ps2_core_stop();
-
-    /* --- файловая система и загружаемые драйверы --- */
     int fs_ok = (kerfs_init(KERFS_START_LBA) == 0);
 
-    int k_ok = 0, m_ok = 0;
-
-    if (fs_ok) {
-        k_ok = (drv_load("/system/drivers/ps2kbd.drv") == 0);
-        m_ok = (drv_load("/system/drivers/ps2mouse.drv") == 0);
-    } else {
+    if (!fs_ok) {
+        int d = kerfs_probe(KERFS_START_LBA);
+        fs_ok = (d >= 0);
+    }
+    if (!fs_ok)
         kprintf("init: filesystem unavailable\n");
-    }
 
-    if (!k_ok || !m_ok) {
-        int r = ps2_core_start(!k_ok, !m_ok);
-        kprintf("ps2: fallback armed kbd=%d mouse=%d\n", r & 1, (r >> 1) & 1);
-    }
-    init_autostart();
     usb_pci_summary();
     xhci_summary();
+    usb_msc_selftest();
+    block_list();
 
+    __asm__ volatile ("sti");
+
+    init_autostart();
     for (;;) {
         char line[128];
         if (kbd_getline(line, sizeof line) < 0)

@@ -17,3 +17,6 @@ int kerfs_rename(const char *from, const char *to);
 int kerfs_write_file(const char *path, const void *buf, uint32_t len);
 int kerfs_sync(void);
 int kerfs_filesize(const char *path, uint32_t *size);
+int kerfs_mount(uint32_t dev, uint32_t start_lba);
+int kerfs_probe(uint32_t start_lba);
+int kerfs_device(void);

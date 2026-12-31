@@ -4,6 +4,7 @@
 #include <kernel/kbd.h>
 #include <kernel/power.h>
 #include <kernel/keys.h>
+#include <kernel/xhci.h>
 
 #define TIMEOUT    100000
 
@@ -29,12 +30,16 @@ static void push(uint16_t k)
 
 int kbd_getchar(void)
 {
-    while (ring_tail == ring_head)
-        __asm__ volatile ("sti; hlt");
+    while (ring_tail == ring_head) {
+        xhci_hid_poll();
+        if (ring_tail != ring_head)
+            break;
+        if (xhci_irq_enabled())
+            __asm__ volatile ("sti; hlt");
+    }
 
     uint16_t k = ring[ring_tail];
     ring_tail = (ring_tail + 1) & RING_MASK;
-
     return (int)k;
 }
 
@@ -286,14 +291,14 @@ void kbd_feed(uint8_t sc)
     push((uint8_t)c);
 }
 
+
 int kbd_poll_char(void)
 {
+    xhci_hid_poll();
     if (ring_tail == ring_head)
         return -1;
-
     uint16_t k = ring[ring_tail];
     ring_tail = (ring_tail + 1) & RING_MASK;
-
     return (int)k;
 }
 

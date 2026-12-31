@@ -410,7 +410,7 @@ static void assoc_set(const char *ext, const char *prog)
 static void assoc_defaults(void)
 {
     assoc_n = 0;
-    assoc_set("bin", "@exec");
+    assoc_set("kex", "@exec");
     assoc_set("txt", "@edit");
     assoc_set("asm", "@edit");
     assoc_set("inc", "@edit");
@@ -420,6 +420,7 @@ static void assoc_defaults(void)
     assoc_set("md",  "@edit");
     assoc_set("c",   "@edit");
     assoc_set("h",   "@edit");
+    assoc_set("bmp", "@paint");
 }
 
 static void ext_of(const char *name, char *out)
@@ -857,7 +858,8 @@ static void launch(panel_t *p, int idx)
     const char *a = assoc_find(name);
 
     if (seq(a, "@exec")) { run_text(full, cmd); return; }
-    if (seq(a, "@edit")) { run_text("/apps/editor.bin", full); return; }
+    if (seq(a, "@edit")) { run_text("/apps/editor.kex", full); return; }
+    if (seq(a, "@paint")) { run_text("/apps/paintbrush.kex", full); return; }
 
     char args[300];
     scpy(args, full, sizeof args);

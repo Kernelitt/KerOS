@@ -45,16 +45,15 @@ def elf_entry(path):
     return struct.unpack("<I", data[24:28])[0]
 
 
-def write_kex(out_path, name, base, entry_offset, payload, slot):
-    if KEX_HDR_SIZE + len(payload) > slot:
+def write_kex(out_path, name, base, entry_offset, payload, slot, version):
+    if version == 1 and KEX_HDR_SIZE + len(payload) > slot:
         raise SystemExit("%s: too large (%d bytes, slot %d)"
                          % (name, KEX_HDR_SIZE + len(payload), slot))
-
     hdr = struct.pack("<4s6I16s5I",
-                      b"KEX1", 1, base, entry_offset, len(payload), 0, 0,
+                      b"KEX1", version, base, entry_offset,
+                      len(payload), 0, 0,
                       name.encode("utf-8")[:15].ljust(16, b"\0"),
                       0, 0, 0, 0, 0)
-
     with open(out_path, "wb") as f:
         f.write(hdr)
         f.write(payload)
@@ -113,19 +112,23 @@ def main():
 
             objs = []
             for src in c_srcs:
-                obj = os.path.join(
-                    outdir,
-                    os.path.splitext(os.path.basename(src))[0] + ".o")
-                run([a.cc] + cflags + ["-c", src, "-o", obj])
+                obj = os.path.join(outdir,
+                        os.path.splitext(os.path.basename(src))[0] + ".o")
+                run([a.cc] + cflags + ["-fPIE", "-c", src, "-o", obj])
                 objs.append(obj)
 
             elf = os.path.join(outdir, name + ".elf")
-            run([a.ld, "-m", "elf_i386", "-nostdlib", "-static",
-                 "--build-id=none", "-T", ld_path, "-o", elf] + objs)
-            run([a.objcopy, "-O", "binary", elf, payload_path])
-
-            entry_offset = elf_entry(elf) - base
-            kind = "C"
+            run([a.ld, "-m", "elf_i386", "-nostdlib", "-static", "-pie",
+                "--build-id=none", "-e", "prog_main", "-o", elf] + objs)
+            run([a.objcopy, "-O", "binary", elf, payload_path])  # НЕ нужно
+            # payload = сам ELF: загрузчик разберёт его сам
+            with open(elf, "rb") as f:
+                payload = f.read()
+            write_kex(os.path.join(a.out, name + ".kex"),
+                    name, 0, 0, payload, slot, 2)
+            print("%-10s PIE base=0 entry=e_entry size=%d"
+                % (name, KEX_HDR_SIZE + len(payload)))
+            continue
         else:
             main_asm = None
             for cand in (name + ".asm", "main.asm", "prog.asm"):
@@ -145,8 +148,8 @@ def main():
         with open(payload_path, "rb") as f:
             payload = f.read()
 
-        write_kex(os.path.join(a.out, name + ".bin"),
-                  name, base, entry_offset, payload, slot)
+        write_kex(os.path.join(a.out, name + ".kex"),
+                  name, base, entry_offset, payload, slot,2)
 
         print("%-10s %-3s base=%08X entry=+%X size=%d"
               % (name, kind, base, entry_offset, KEX_HDR_SIZE + len(payload)))

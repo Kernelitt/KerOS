@@ -15,6 +15,9 @@
 
 #define KEX_HDR_SIZE      64u
 
+#define KEX_VERSION_FIXED 1u
+#define KEX_VERSION_ELF   2u
+
 typedef struct {
     char     magic[4];
     uint32_t version;

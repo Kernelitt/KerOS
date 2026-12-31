@@ -98,16 +98,16 @@ $(BUILD)/fsroot.stamp: $(BUILD)/user.stamp $(BUILD)/drv.stamp $(FS_SRC)
 	@mkdir -p $(BUILD)/fsroot/system/fonts
 	@mkdir -p $(BUILD)/fsroot/apps
 	@mkdir -p $(BUILD)/fsroot/data
-	@for f in $(BUILD)/user-bin/*.bin; do \
+	@for f in $(BUILD)/user-bin/*.kex; do \
 	    n=$$(basename $$f); \
-	    if [ "$$n" = "shell.bin" ]; then \
-	        cp $$f $(BUILD)/fsroot/system/shell.bin; \
+	    if [ "$$n" = "shell.kex" ]; then \
+	        cp $$f $(BUILD)/fsroot/system/shell.kex; \
 	    else \
 	        cp $$f $(BUILD)/fsroot/apps/$$n; \
 	    fi; \
 	done
 	cp $(BUILD)/drv-bin/*.drv $(BUILD)/fsroot/system/drivers/
-	printf '/apps/gui-shell.bin\n' > $(BUILD)/fsroot/system/autostart
+	printf '/system/shell.kex\n' > $(BUILD)/fsroot/system/autostart
 	@touch $@
 $(BUILD)/fs.img: $(BUILD)/fsroot.stamp tools/mkfs.py
 	$(PYTHON) tools/mkfs.py $(BUILD)/fsroot $@ --sectors 32768
@@ -135,6 +135,9 @@ check:
 
 # ---------------- запуск ----------------
 
+$(BUILD)/usbtest.img: $(BUILD)/fs.img
+	dd if=/dev/zero of=$@ bs=512 count=65536 status=none
+	dd if=$(BUILD)/fs.img of=$@ bs=512 seek=2048 conv=notrunc status=none
 
 
 run-sdl: $(BUILD)/os.img
@@ -152,20 +155,17 @@ run-vga: $(BUILD)/os.img
 	  -debugcon file:$(BUILD)/debugcon.log -global isa-debugcon.iobase=0x402 \
 	  -drive file=$<,format=raw -display curses
 
+
 run-usb: $(BUILD)/os.img $(BUILD)/usbtest.img
-	$(QEMU) -m 64 \
+	$(QEMU) -nodefaults -m 256 -vga std \
 	  -debugcon file:$(BUILD)/debugcon.log -global isa-debugcon.iobase=0x402 \
-	  -drive file=$(BUILD)/os.img,format=raw,if=ide,index=0 \
+	  -drive file=$(BUILD)/os.img,format=raw,if=ide \
 	  -device qemu-xhci,id=xhci \
 	  -device usb-kbd,bus=xhci.0 \
 	  -device usb-mouse,bus=xhci.0 \
-	  -drive file=$(BUILD)/usbtest.img,format=raw,if=none,id=ud \
 	  -device usb-storage,bus=xhci.0,drive=ud \
+	  -drive file=$(BUILD)/usbtest.img,format=raw,if=none,id=ud \
 	  -display sdl
-
-$(BUILD)/usbtest.img:
-	dd if=/dev/zero of=$@ bs=1M count=16 status=none
-	printf 'KEROS-USB-TEST' | dd of=$@ bs=512 seek=0 conv=notrunc status=none
 	
 fs-reset: clean all
 

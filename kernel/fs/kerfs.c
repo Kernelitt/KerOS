@@ -4,6 +4,7 @@
 #include <kernel/ata.h>
 #include <kernel/console.h>
 #include <kernel/kerfs.h>
+#include <kernel/block.h>
 
 #define KERFS_TYPE_FREE 0
 #define KERFS_TYPE_FILE 1
@@ -56,17 +57,19 @@ static uint8_t fatbuf[ATA_SECTOR_SIZE];
 
 static uint32_t fat_cache_blk = 0xFFFFFFFFu;
 static uint32_t alloc_hint;
-
+static int fs_dev;
 /* ---------------- базовые блоковые операции ---------------- */
+
+
 
 static int read_block(uint32_t vol_block, void *buf)
 {
-    return ata_read_sector(fs_start_lba + vol_block, buf);
+    return block_read(fs_dev, fs_start_lba + vol_block, 1, buf);
 }
 
 static int write_block(uint32_t vol_block, const void *buf)
 {
-    return ata_write_sector(fs_start_lba + vol_block, buf);
+    return block_write(fs_dev, fs_start_lba + vol_block, 1, buf);
 }
 
 static int magic_ok(void)
@@ -1376,20 +1379,19 @@ int kerfs_filesize(const char *path, uint32_t *size)
 
 /* ---------------- init ---------------- */
 
-int kerfs_init(uint32_t start_lba)
+int kerfs_mount(uint32_t dev, uint32_t start_lba)
 {
+    fs_dev       = (int)dev;
     fs_start_lba = start_lba;
     fat_cache_blk = 0xFFFFFFFFu;
 
-    if (ata_read_sector(fs_start_lba, blkbuf))
+    if (read_block(0, blkbuf))
         return -1;
 
     memcpy(&sb, blkbuf, sizeof(sb));
 
-    if (!magic_ok()) {
-        kprintf("kerfs: bad magic\n");
+    if (!magic_ok())
         return -1;
-    }
 
     if (sb.block_size != ATA_SECTOR_SIZE) {
         kprintf("kerfs: unsupported block size %u\n", sb.block_size);
@@ -1398,8 +1400,28 @@ int kerfs_init(uint32_t start_lba)
 
     alloc_hint = sb.data_start;
 
-    kprintf("kerfs: mounted, %u blocks, root inode %u\n",
-            sb.total_blocks, sb.root_inode);
-
+    kprintf("kerfs: mounted dev%d, %u blocks, root inode %u\n",
+            fs_dev, sb.total_blocks, sb.root_inode);
     return 0;
+}
+
+int kerfs_init(uint32_t start_lba)
+{
+    return kerfs_mount(0, start_lba);
+}
+
+int kerfs_probe(uint32_t start_lba)
+{
+    int n = block_count();
+
+    for (int i = 0; i < n; i++) {
+        if (kerfs_mount((uint32_t)i, start_lba) == 0)
+            return i;
+    }
+    return -1;
+}
+
+int kerfs_device(void)
+{
+    return fs_dev;
 }

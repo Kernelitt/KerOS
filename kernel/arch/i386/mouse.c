@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include <kernel/mouse.h>
+#include <kernel/xhci.h>
 
 static int32_t screen_w = 640;
 static int32_t screen_h = 400;
@@ -82,6 +83,7 @@ void mouse_get_state(int32_t *x, int32_t *y, uint32_t *btns)
 
 int mouse_poll(int32_t *x, int32_t *y, uint32_t *btns)
 {
+    xhci_hid_poll();
     uint32_t f = irq_save();
 
     if (!changed) {

@@ -47,3 +47,10 @@ void irq_dispatch(uint8_t irq)
 
     pic_eoi(irq);
 }
+
+void irq_mask(uint8_t irq, int enable)
+{
+    if (irq >= 16)
+        return;
+    pic_mask(irq, enable);
+}
